@@ -1,12 +1,14 @@
 // shared/*.js are real ES modules; Rollup traces these imports and inlines
 // them directly into this bundle, so no separate Forge build entry (and no
 // runtime file lookup) is needed for them.
-import { createAppDataPaths, SCRIPT_NAME_PATTERN, DEFS_FILENAME } from '../shared/appDataPaths.js'
-import RunnerHost from '../shared/RunnerHost.js'
+import { createAppDataPaths, readAppSettings, SCRIPT_NAME_PATTERN, DEFS_FILENAME } from '../shared/appDataPaths.js'
+import ScriptRunnerHost from '../shared/ScriptRunnerHost.js'
+import RunnerHostRegistry from '../shared/RunnerHostRegistry.js'
 
-const { app, BrowserWindow, ipcMain, utilityProcess, Menu, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
+const { spawn } = require('node:child_process')
 
 // Squirrel installer side-effects (Windows): exit early if invoked by the installer
 try {
@@ -19,7 +21,8 @@ try {
 
 let mainWindow = null
 let appPaths = null
-let runnerHost = null
+let appSettings = null
+let runnerRegistry = null
 
 function getRootDir() {
   return app.isPackaged
@@ -33,20 +36,26 @@ function getDefaultsDir() {
     : path.join(app.getAppPath(), 'appdata')
 }
 
-function ensureRunnerHost() {
-  if (runnerHost) return runnerHost
+function getPythonRunnerPath() {
+  return path.join(getDefaultsDir(), 'python', 'script_runner.py')
+}
 
-  // Both main.cjs and script-runner.cjs are bundled by Forge into the same
-  // directory (.vite/build/ in dev, app.asar/.vite/build/ in prod), so __dirname
-  // is the right anchor in either mode.
-  const runnerPath = path.join(__dirname, 'script-runner.cjs')
+function ensureRunnerRegistry() {
+  if (runnerRegistry) return runnerRegistry
 
-  runnerHost = new RunnerHost(() => utilityProcess.fork(runnerPath, [appPaths.scriptsDir], {
-    serviceName: 'scriptflow-runner',
-    stdio: 'pipe'
+  runnerRegistry = new RunnerHostRegistry(() => new ScriptRunnerHost((port) => {
+    const isPython = appSettings.script.interpreterName === 'python'
+    // Both main.cjs and script-runner.cjs are bundled by Forge into the same
+    // directory (.vite/build/ in dev, app.asar/.vite/build/ in prod), so __dirname
+    // is the right anchor in either mode.
+    const command = isPython ? appSettings.script.interpreterPath : process.execPath
+    const runnerPath = isPython ? getPythonRunnerPath() : path.join(__dirname, 'script-runner.cjs')
+    // In Electron, process.execPath is the app itself; ELECTRON_RUN_AS_NODE makes it run as plain Node.
+    const env = isPython ? process.env : { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    return spawn(command, [runnerPath, String(port), appPaths.scriptsDir], { env, windowsHide: true })
   }))
 
-  return runnerHost
+  return runnerRegistry
 }
 
 function registerIpcHandlers() {
@@ -108,16 +117,23 @@ function registerIpcHandlers() {
     return { fileName: path.basename(filePath), data }
   })
 
-  ipcMain.handle('script:execute', async (_evt, scriptName, inputParams) => {
-    return ensureRunnerHost().executeScript(scriptName, inputParams)
+  ipcMain.handle('script:execute', async (_evt, scriptName, inputParams, entryId) => {
+    return ensureRunnerRegistry().get(entryId).executeScript(scriptName, inputParams)
   })
 
-  ipcMain.handle('socket:create', async (_evt, host, port) => {
-    return ensureRunnerHost().createSocket(host, port)
+  ipcMain.handle('socket:create', async (_evt, socketId, json, entryId) => {
+    const { host, port } = JSON.parse(json)
+    return ensureRunnerRegistry().get(entryId).createSocket(socketId, host, port)
   })
 
-  ipcMain.handle('socket:destroy', async (_evt, socketId) => {
-    return ensureRunnerHost().destroySocket(socketId)
+  ipcMain.handle('socket:destroy', async (_evt, socketId, entryId) => {
+    return ensureRunnerRegistry().get(entryId).destroySocket(socketId)
+  })
+
+  // Shuts down the script-runner process of one root entry. Deliberately
+  // does not go through get(), so an unknown entryId never spawns a process.
+  ipcMain.handle('runner:shutdown', async (_evt, entryId) => {
+    return ensureRunnerRegistry().shutdown(entryId)
   })
 }
 
@@ -149,8 +165,9 @@ function createMainWindow() {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
-  appPaths = createAppDataPaths({ rootDir: getRootDir(), defaultsDir: getDefaultsDir() })
+  appPaths = createAppDataPaths({ rootDir: getRootDir(), seedDir: getDefaultsDir() })
   appPaths.seed()
+  appSettings = readAppSettings(appPaths.settingsDir)
   registerIpcHandlers()
   createMainWindow()
 
@@ -164,9 +181,9 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', (event) => {
-  if (!runnerHost) return
+  if (!runnerRegistry) return
   event.preventDefault()
-  const host = runnerHost
-  runnerHost = null
-  host.shutdown().then(() => app.quit())
+  const registry = runnerRegistry
+  runnerRegistry = null
+  registry.shutdownAll().then(() => app.quit())
 })

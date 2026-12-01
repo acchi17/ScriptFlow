@@ -31,13 +31,18 @@ export default {
   name: 'ConnectionView',
   components: { ConnectionItem },
 
-  setup() {
+  props: {
+    entryId: { type: String, required: true }
+  },
+
+  setup(props) {
     const entryManager = inject('entryManager')
 
     const connectionsWithLanes = computed(() => {
       entryManager.connectionsTick.value
-      entryManager.layoutsTick.value
-      const connections = entryManager.getConnections()
+      entryManager.getLayoutsTick(props.entryId)?.value
+      if (!entryManager.isRoot(props.entryId)) return []
+      const connections = entryManager.getConnections(props.entryId)
 
       const withCoords = []
       for (const conn of connections) {

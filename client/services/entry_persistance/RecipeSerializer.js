@@ -6,29 +6,27 @@ import { FORMAT_VERSION } from './recipeFormat'
  * Stateless facade — all collaborators are injected.
  */
 export default class RecipeSerializer {
-  constructor(entryManager, socketManager) {
+  constructor(entryManager) {
     this.entryManager = entryManager
-    this.socketManager = socketManager
   }
 
   /**
-   * @param {string} name - Recipe display name stored in meta.name
+   * @param {string} entryId - ID of the entry to serialise
    * @returns {Object} recipe object
+   * @throws {Error} If entryId is not a registered root
    */
-  buildRecipe(name = '') {
-    const rootId = this.entryManager.getRoot()
-    if (!rootId) {
-      throw new Error('RecipeSerializer.buildRecipe: no root entry exists')
+  buildRecipe(entryId) {
+    if (!this.entryManager.isRoot(entryId)) {
+      throw new Error(`RecipeSerializer.buildRecipe: "${entryId}" is not a root entry`)
     }
 
     return {
       formatVersion: FORMAT_VERSION,
       meta: {
-        name,
         savedAt: new Date().toISOString()
       },
-      root: this._serialiseEntry(rootId),
-      connections: this.entryManager.getConnections()
+      root: this._serialiseEntry(entryId),
+      connections: this.entryManager.getConnections(entryId)
     }
   }
 
@@ -57,7 +55,7 @@ export default class RecipeSerializer {
         .map(childId => this._serialiseEntry(childId))
     }
 
-    const comm = this.socketManager.getCommSetting(entryId)
+    const comm = this.entryManager.getComm(entryId)
     if (comm) {
       node.comm = comm
     }

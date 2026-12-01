@@ -10,6 +10,10 @@ node_modules
 # Electron Forge dev/build artefacts
 .vite/
 
+# Playwright e2e test artefacts
+/test-results/
+/playwright-report/
+
 # local env files
 .env.local
 .env.*.local
@@ -29,9 +33,6 @@ pnpm-debug.log*
 *.sln
 *.sw?
 
-# Some text files
-*.txt
-
 # Some Markdown files in root except README.md
 /*.md
 !README.md
@@ -39,3 +40,7 @@ pnpm-debug.log*
 
 # Git worktrees
 .worktrees/
+
+# Other unnecessary files
+*.txt
+*.pyc

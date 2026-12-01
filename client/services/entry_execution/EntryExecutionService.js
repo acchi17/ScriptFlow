@@ -8,19 +8,21 @@ import ContainerExecutionFactory from './ContainerExecutionFactory';
 export default class EntryExecutionService {
   /**
    * Constructor
-   * @param {Object} config Configuration object
-   * @param {EntryManager} entryManager Entry manager instance (optional)
+   * @param {EntryHandlerFacade} entryManager Entry management facade instance (optional)
    * @param {ExecutionLogService} executionLogService Execution log service instance (optional)
    */
-  constructor(config, entryManager = null, executionLogService = null) {
-    this.scriptExecutionService = new ScriptExecutionService(config.script);
+  constructor(entryManager = null, executionLogService = null) {
+    this.scriptExecutionService = new ScriptExecutionService();
     this.entryManager = entryManager;
     this.executionLogService = executionLogService;
     this._executionStack = []; // Stack to track currently executing entries
-    
+
     // Centralized management of execution IDs
     this._sessionId = `session_${Date.now()}`;
     this._executionSequence = 0;
+
+    // Per-entry socket lifecycle
+    this._entrySocketMap = new Map(); // entryId -> { socketId }
   }
 
   /**
@@ -75,7 +77,8 @@ export default class EntryExecutionService {
         const entryName = this.entryManager.getEntryName(entryId);
         throw new Error(`No command found for block "${entryName}"`);
       }
-      result = await this.scriptExecutionService.executeScript(command, inputParams);
+      const rootEntryId = this.entryManager.getRootOf(entryId);
+      result = await this.scriptExecutionService.executeScript(command, inputParams, rootEntryId);
       // Store result values into output params
       if (this.entryManager) {
         const outputParamNames = Object.keys(this.entryManager.getOutputParamValues(entryId));
@@ -168,10 +171,53 @@ export default class EntryExecutionService {
    * Terminate the service
    * Performs cleanup operations for ScriptExecutionService
    */
-  terminate() {   
+  terminate() {
     if (this.scriptExecutionService) {
       this.scriptExecutionService.terminate();
     }
     this._executionStack = [];
+  }
+
+  /**
+   * Ask script-runner to create and connect a socket for an entry.
+   * Destroys any existing socket for the entry before creating a new one.
+   * Returns false if the connection fails.
+   *
+   * @param {string} entryId
+   * @param {string} host
+   * @param {number} port
+   * @returns {Promise<boolean>}
+   */
+  async createComm(entryId, host, port) {
+    await this.deleteComm(entryId);
+    const created = await this.scriptExecutionService.createSocket(entryId, host, port, entryId);
+    if (!created) return false;
+    this._entrySocketMap.set(entryId, { socketId: entryId });
+    return true;
+  }
+
+  /**
+   * Ask script-runner to close the socket held by an entry.
+   *
+   * @param {string} entryId
+   * @returns {Promise<boolean>} true if a socket was released
+   */
+  async deleteComm(entryId) {
+    const record = this._entrySocketMap.get(entryId);
+    if (!record) return false;
+    this._entrySocketMap.delete(entryId);
+    await this.scriptExecutionService.destroySocket(record.socketId, entryId);
+    return true;
+  }
+
+  /**
+   * Ask the host process to shut down the script-runner process of a root
+   * entry. Does not touch the entry's socket; call deleteComm() first.
+   *
+   * @param {string} entryId ID of the root entry
+   * @returns {Promise<void>}
+   */
+  async shutdownRunner(entryId) {
+    await this.scriptExecutionService.shutdownRunner(entryId);
   }
 }

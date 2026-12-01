@@ -1,10 +1,9 @@
 import { createApp } from 'vue'
+import { createPinia } from 'pinia'
 
 import './assets/styles/variables.css'
 import App from './App.vue'
-import appConfig from './config/app-config'
-import EntryManager from './managers/EntryManager'
-import SocketManager from './managers/SocketManager'
+import EntryHandlerFacade from './ecs/component-handlers/EntryHandlerFacade'
 import { World } from './ecs/core/World'
 import PlatformService from './services/platform/PlatformService'
 import EntryExecutionService from './services/entry_execution/EntryExecutionService'
@@ -17,27 +16,28 @@ const app = createApp(App)
 
 // Create Services
 const platformService = new PlatformService()
-const entryDefinitionService = new EntryDefinitionService(appConfig, platformService)
+const entryDefinitionService = new EntryDefinitionService(platformService)
 
 // Create Managers
 const world = new World()
-const entryManager = new EntryManager(world, entryDefinitionService)
-const socketManager = new SocketManager()
+const entryManager = new EntryHandlerFacade(world, entryDefinitionService)
 
 // Create remaining Services
 const executionLogService = new ExecutionLogService(entryManager)
 const entryExecutionService = new EntryExecutionService(
-  appConfig, entryManager, executionLogService
+  entryManager, executionLogService
 )
 const entryPersistanceService = new EntryPersistanceService(
   platformService, entryManager,
-  socketManager, entryDefinitionService
+  entryExecutionService, entryDefinitionService
 )
+
+// Pinia (stores inject the services provided below)
+app.use(createPinia())
 
 // Provide
 app.provide('entryManager', entryManager)
 app.provide('world', world)
-app.provide('socketManager', socketManager)
 app.provide('platformService', platformService)
 app.provide('executionLogService', executionLogService)
 app.provide('entryExecutionService', entryExecutionService)

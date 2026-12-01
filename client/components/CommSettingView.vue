@@ -44,6 +44,7 @@
 
 <script>
 import { ref, inject, onMounted, onBeforeUnmount } from 'vue'
+import { useEntryOperation } from '../composables/useEntryOperation'
 
 export default {
   name: 'CommSettingView',
@@ -53,12 +54,14 @@ export default {
   emits: ['close'],
 
   setup(props, { emit }) {
-    const socketManager = inject('socketManager')
+    const entryManager = inject('entryManager')
+    const entryExecutionService = inject('entryExecutionService')
+    const { execute } = useEntryOperation()
     const useTcpIp = ref(false)
-    const ipParts  = ref(['192', '168', '0', '1'])
-    const port     = ref('8080')
+    const ipParts  = ref('')
+    const port     = ref('0')
 
-    const existing = socketManager.getCommSetting(props.entryId)
+    const existing = entryManager.getComm(props.entryId)
     if (existing) {
       useTcpIp.value = existing.useTcpIp
       ipParts.value = existing.host.split('.')
@@ -68,13 +71,13 @@ export default {
     const onClose = async () => {
       const host = ipParts.value.join('.')
       const portNum = Number(port.value)
-      socketManager.saveSetting(props.entryId, useTcpIp.value, host, portNum)
+      entryManager.setComm(props.entryId, useTcpIp.value, host, portNum)
 
       let connected = null
       if (useTcpIp.value) {
-        connected = await socketManager.create(props.entryId, host, portNum)
+        connected = await execute(() => entryExecutionService.createComm(props.entryId, host, portNum))
       } else {
-        await socketManager.release(props.entryId)
+        await execute(() => entryExecutionService.deleteComm(props.entryId))
       }
       emit('close', connected)
     }

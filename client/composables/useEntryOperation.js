@@ -1,70 +1,36 @@
-import { ref, inject } from 'vue'
+import { ref, readonly } from 'vue'
 import { useSystemState } from './useSystemState'
 
-const lastReport = ref(null)
+// Execution lock. Kept at module level so every caller of useEntryOperation()
+// shares one app-wide lock (MainArea/SideArea overlays, drag & drop, Run/Load/Save buttons).
+const isExecuting = ref(false)
 
 /**
- * Vue-side glue for EntryExecutionService and EntryPersistanceService: executing
- * entries, saving/loading recipes, and the last load report. Busy/error state is
- * shared with useSystemState (isExecuting/lastError).
+ * Busy-state handling for long-running operations: execute() runs any async
+ * function while holding the app-wide execution lock (isExecuting).
  */
 export function useEntryOperation() {
-  const entryExecutionService = inject('entryExecutionService')
-  const entryPersistanceService = inject('entryPersistanceService')
-  const { setExecuting, resetState, setError, clearError } = useSystemState()
+  const { cancelConnection } = useSystemState()
 
   /**
-   * Execute an entry (Block or Container)
-   * @param {string} entryId Id of the entry to execute
+   * Run an async function while isExecuting is true. isExecuting is turned off
+   * when the function settles, whether it resolves or throws.
+   * @param {Function} asyncFn Async function to run
+   * @param {...*} args Arguments passed to asyncFn
+   * @returns {Promise<*>} The value asyncFn resolves to
    */
-  const executeEntry = async (entryId) => {
-    if (!entryId) return
-
-    setExecuting(true, entryId)
+  async function execute(asyncFn, ...args) {
+    cancelConnection()
+    isExecuting.value = true
     try {
-      await entryExecutionService.executeEntry(entryId)
+      return await asyncFn(...args)
     } finally {
-      await new Promise(resolve => setTimeout(resolve, 500))
-      setExecuting(false)
-    }
-  }
-
-  const saveRecipe = async (name) => {
-    setExecuting(true)
-    clearError()
-    try {
-      await entryPersistanceService.saveRecipe(name)
-    } catch (error) {
-      setError(error.message)
-    } finally {
-      setExecuting(false)
-    }
-  }
-
-  /**
-   * @returns {Promise<boolean>} true if a recipe was actually loaded (false if the user canceled)
-   */
-  const loadRecipe = async () => {
-    setExecuting(true)
-    clearError()
-    try {
-      const report = await entryPersistanceService.loadRecipe()
-      if (!report) return false
-      resetState()
-      lastReport.value = report
-      return true
-    } catch (error) {
-      setError(error.message)
-      return false
-    } finally {
-      setExecuting(false)
+      isExecuting.value = false
     }
   }
 
   return {
-    executeEntry,
-    lastReport,
-    saveRecipe,
-    loadRecipe
+    isExecuting: readonly(isExecuting),
+    execute
   }
 }

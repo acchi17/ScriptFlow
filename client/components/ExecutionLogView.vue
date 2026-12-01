@@ -55,16 +55,18 @@
 
 <script>
 import { computed, inject } from 'vue';
+import { useTabStore } from '../stores/useTabStore';
 
 export default {
   name: 'ExecutionLogView',
   setup() {
-    const entryManager = inject('entryManager');
+    const tabStore = useTabStore();
     const executionLogService = inject('executionLogService');
-    const logs = executionLogService.getLogs();
+    // Execution tree of the active tab's root entry (empty tree when no tab is open)
+    const logs = computed(() => executionLogService.getLogs(tabStore.activeTab?.rootEntryId));
 
     function clearLogs() {
-      executionLogService.clearLogs();
+      executionLogService.clearLogs(tabStore.activeTab?.rootEntryId);
     }
 
     function entryRowClass(entry) {
@@ -121,10 +123,11 @@ export default {
       const result = [];
       try {
         const executionsTree = logs.value;
-        const rootEntryId = entryManager.getRoot();
+        // The active tab's root container row is hidden; only its children are listed.
+        const activeRootEntryId = tabStore.activeTab?.rootEntryId;
         for (let i = executionsTree.rootExecutions.length - 1; i >= 0; i--) {
           const execution = executionsTree.rootExecutions[i];
-          const isRootContainer = execution.entryId === rootEntryId;
+          const isRootContainer = execution.entryId === activeRootEntryId;
           if (!isRootContainer) {
             result.push({ type: 'entry', key: `entry_${execution.executionId}`, data: execution });
           }
