@@ -1,0 +1,52 @@
+name: Pull Request to main
+on:
+  schedule:
+    - cron: "0 12 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  find-targets:
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/find-targets.yml
+
+  pr-to-main:
+    needs: find-targets
+    if: needs.find-targets.outputs.count != '0'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.find-targets.outputs.targets) }}
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ matrix.branch }}
+      ISSUE: ${{ matrix.issue }}
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+
+      - name: Open PR to main when all implementation is done
+        run: |
+          [ "$BRANCH" = main ] && exit 0
+          # Done = at least one plan, no [Open] phase left, and no design document still in draft
+          ls doc/design/impl-plan/*-plan.md >/dev/null 2>&1 || exit 0
+          grep -qE '^#+ \[Open\]' doc/design/impl-plan/*-plan.md && exit 0
+          ls doc/design/draft/*.md >/dev/null 2>&1 && exit 0
+          # Wait until plan / implementation PRs for this issue are merged or closed
+          for head in "impl-plan/issue-$ISSUE" "impl/issue-$ISSUE"; do
+            [ -n "$(gh pr list --head "$head" --state open --json number --jq '.[0].number')" ] && exit 0
+          done
+          # An open PR to main already tracks this branch
+          [ -n "$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number')" ] && exit 0
+          title=$(gh issue view "$ISSUE" --json title --jq .title)
+          # Strip the leading "[branch] " from the issue title
+          gh pr create --base main --head "$BRANCH" --title "${title#\[*\] }" --body "Closes #$ISSUE"
