@@ -4,6 +4,9 @@ import fs from 'node:fs'
 export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
 export const DEFS_FILENAME = 'BlockDefinitions.json'
 export const APP_SETTINGS_FILENAME = 'AppSettings.json'
+const SCRIPTS_DIRNAME = 'scripts'
+const SETTINGS_DIRNAME = 'settings'
+const SEEDED_DIRS = [SCRIPTS_DIRNAME, SETTINGS_DIRNAME]
 
 const DEFAULT_APP_SETTINGS = { script: { interpreterName: 'javascript', interpreterPath: '' } }
 
@@ -56,8 +59,8 @@ function isInsideDir(parent, candidate) {
  * @param {string} opts.seedDir Directory to seed `scripts/` and `settings/` from on first run
  */
 export function createAppDataPaths({ rootDir, seedDir }) {
-  const scriptsDir = path.join(rootDir, 'scripts')
-  const settingsDir = path.join(rootDir, 'settings')
+  const scriptsDir = path.join(rootDir, SCRIPTS_DIRNAME)
+  const settingsDir = path.join(rootDir, SETTINGS_DIRNAME)
 
   function resolveScriptPath(scriptName) {
     if (!SCRIPT_NAME_PATTERN.test(scriptName)) {
@@ -73,7 +76,9 @@ export function createAppDataPaths({ rootDir, seedDir }) {
   function seed() {
     const defsPath = path.join(settingsDir, DEFS_FILENAME)
     if (!fs.existsSync(scriptsDir) || !fs.existsSync(defsPath)) {
-      copyDirRecursive(seedDir, rootDir)
+      for (const dir of SEEDED_DIRS) {
+        copyDirRecursive(path.join(seedDir, dir), path.join(rootDir, dir))
+      }
     }
 
     // Independent, non-destructive backfill: an existing install upgrading
@@ -83,7 +88,7 @@ export function createAppDataPaths({ rootDir, seedDir }) {
     // hand-edited BlockDefinitions.json/scripts).
     const appSettingsPath = path.join(settingsDir, APP_SETTINGS_FILENAME)
     if (!fs.existsSync(appSettingsPath)) {
-      const defaultAppSettingsPath = path.join(seedDir, 'settings', APP_SETTINGS_FILENAME)
+      const defaultAppSettingsPath = path.join(seedDir, SETTINGS_DIRNAME, APP_SETTINGS_FILENAME)
       if (fs.existsSync(defaultAppSettingsPath)) {
         fs.mkdirSync(settingsDir, { recursive: true })
         fs.copyFileSync(defaultAppSettingsPath, appSettingsPath)
