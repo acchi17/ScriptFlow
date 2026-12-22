@@ -6,7 +6,7 @@ Source: Issue #102 "[add-loop-container] Adding loop container" (hearing held in
 
 ScriptFlow has two built-in container kinds today: the plain `Container`, which runs its children once in order, and `if-container`, which runs its children once only when its `Execute` input is true. A recipe cannot repeat a group of entries. The user has to duplicate the entries by hand.
 
-This feature adds a new built-in container kind, `loop-container`. It runs its children repeatedly, a set number of times. The container exposes the current iteration index, so children can act on it. The execution log shows which iteration each child run belongs to.
+This feature adds a new built-in container kind, `loop-container`. It runs its children repeatedly, a set number of times. The container exposes the current iteration index, so children can act on it.
 
 The feature follows the existing container pattern:
 - Definition: `EntryDefinitionService` `CONTAINER_DEFINITIONS`
@@ -22,14 +22,13 @@ The feature follows the existing container pattern:
 - **FR-5 `Index` output param.** `loop-container` has an integer output param `Index`. It is set through `setOutputParam()` before each iteration starts, so it holds the current iteration number during that iteration. Children (and later entries) can connect to it like any other output param. This works because the container comes before its children in `EntryHierarchyHandler.rebuildSequenceNumbers()` order. The numbering base is decided under Design Considerations.
 - **FR-6 Failure handling.** If any child fails in an iteration, the remaining children of that iteration still run. This matches `IContainerExecutionStrategy.runChildrenSequentially()`. After that iteration, the loop stops, no further iterations run, and the loop container reports failure (`success: false`). If every child succeeds in every iteration, the loop container reports success.
 - **FR-7 `Index` shown in the property panel.** When a `loop-container` is selected, `EntryView.vue` shows its output params, which is `Index`. The value updates during execution, driven by `outputParamsTick`, the same as block output params. Today `outputParamDefs` in `EntryView.vue` returns block output params only, so it must also return container output params.
-- **FR-8 Iteration separators in the execution log.** In `ExecutionLogView.vue`, inside a loop container's group, a separator row (for example `── Iteration 2 ──`) is shown before each iteration's child rows. Nested loops show their own separators inside their own groups. Existing columns are unchanged. Apart from the separators, each child run is logged as it is today: one record per child run, under the loop container's record (`ExecutionLogService.addLog()` with the loop container's execution ID as parent).
-- **FR-9 The log cap never evicts the running run.** When the per-tree cap in `ExecutionLogService` (`_maxLogs`, currently 1000) is exceeded, `_cleanupExecutions()` must evict the oldest *completed* records and never a record of the run in progress. Completed records include completed child records inside the running run. Today it removes the oldest top-level runs, which, during a first long run, is the running run itself, so that run's entire log disappears.
+- **FR-8 The log cap never evicts the running run.** Each child run is logged as it is today: one record per child run, under the loop container's record (`ExecutionLogService.addLog()` with the loop container's execution ID as parent). Long loops therefore produce many records. When the per-tree cap in `ExecutionLogService` (`_maxLogs`, currently 1000) is exceeded, `_cleanupExecutions()` must evict the oldest *completed* records and never a record of the run in progress. Completed records include completed child records inside the running run. Today it removes the oldest top-level runs, which, during a first long run, is the running run itself, so that run's entire log disappears.
 
 ## Out of Scope
 
 - A stop/cancel button for a running recipe (hearing Q4 = A). Cancellation affects every entry type and the script runner, so it should be a separate issue.
 - Other loop kinds (while / for-each / break / continue).
-- Changes to the existing log columns, or to the log layout for non-loop containers.
+- Showing iteration numbers (separator rows, an extra column or name prefixes) in the execution log. This was requested in the hearing and later withdrawn by the issue author (2026-12-22). The log layout is unchanged.
 - Raising `_maxLogs`.
 
 ## Acceptance Criteria
@@ -43,8 +42,7 @@ The feature follows the existing container pattern:
 | FR-5 | AC-5: A child connected to `Index` receives 0, 1, … Count-1 in successive iterations if the base is 0, or 1 … Count if the base is 1 (see the open point below). After the loop finishes, `Index` keeps the value from the last iteration. |
 | FR-6 | AC-6a: With `Count` = 5, children A, B, C, and B failing in iteration 2, the order is A, B, C (iteration 1), then A, B(fail), C (iteration 2), and then the loop stops. The loop container's record shows failure. AC-6b: With no failures, the loop container shows success. |
 | FR-7 | AC-7: While a loop runs and the loop container is selected, `EntryView.vue` shows the `Index` value updating each iteration. Block output display is unchanged. |
-| FR-8 | AC-8a: The log for a `Count` = 3 loop shows three separator rows inside the loop container's group, each followed by that iteration's child rows. AC-8b: For nested loops, the inner loop's separators appear inside the inner loop's group, and its numbering restarts for each outer iteration. AC-8c: Logs of plain containers and `if-container` look exactly as they do today. |
-| FR-9 | AC-9: On an empty log, running a recipe with a loop that produces more than `_maxLogs` child records leaves the running root record and its most recent child records visible. Unit tests in `client/services/log/__tests__` cover the new eviction order, and existing cap tests are updated as needed. |
+| FR-8 | AC-8: On an empty log, running a recipe with a loop that produces more than `_maxLogs` child records leaves the running root record and its most recent child records visible. Unit tests in `client/services/log/__tests__` cover the new eviction order, and existing cap tests are updated as needed. |
 
 ## Design Considerations
 
@@ -68,8 +66,8 @@ Reason: it is consistent with `runChildrenSequentially()` semantics and avoids r
 Decision: out of scope (hearing Q4 = A). It will be a separate issue.
 
 ### [Resolved] Log presentation of iterations
-Decision: keep one record per child run, and add a separator row per iteration inside the loop container's group (hearing round 1 Q5 = yes plus showing the count; round 2 Q2 = B).
-Reason: it is easy to read for long loops and does not change existing columns or the fixed 600px panel width.
+Decision: keep one record per child run, with no iteration display in the log. The per-iteration separator rows chosen in the hearing (round 2 Q2 = B) were withdrawn by the issue author on 2026-12-22.
+Reason: requirement withdrawn. The iteration number can still be observed through the `Index` output param (FR-5, FR-7).
 
 ### [Resolved] Log cap eviction during long loops
 Decision: evict the oldest completed records and never the running run (hearing round 2 Q3 = A).
@@ -86,22 +84,14 @@ The hearing did not answer this sub-question. The answer "1: yes" covered only t
 
 Recommendation: **A (10000)**. Without a cancel button, a limit is the only safety net. Also to decide: when a connected value is above the limit, clamp it silently, or fail the loop container with an error message? Recommended: fail with an `errorMessage`, so that the problem is visible.
 
-### [Open] `Index` numbering base, and the number shown in the separator
+### [Open] `Index` numbering base
 The hearing did not answer this sub-question either.
 - A: 0-based (0 … Count-1). Pro: it matches JavaScript and Python array indexing, which is typical for script arguments. Con: less natural for non-programmers.
 - B: 1-based (1 … Count). Pro: a natural "iteration 1, 2, 3" for humans. Con: scripts that index arrays must subtract 1.
 
-Recommendation: **A (0-based)**, and the separator shows the same number as `Index`, for consistency between the log and the connected values.
+Recommendation: **A (0-based)**.
 
-### [Open] How the iteration number reaches the log
-Today `ExecutionLogService.addLog()` records nothing about iterations, and `ExecutionLogView.vue` `addChildExecutions()` only flattens parent → children. Options:
-- A: Give child records an optional `iteration` field. The strategy's `runChild` callback (in `EntryExecutionService._executeContainer()`) receives the iteration number and passes it to `addLog()`. The view inserts a separator whenever `iteration` changes within a parent. Pro: little code, and the existing tree shape is kept. Con: extends the `runChild` and `addLog()` signatures.
-- B: Add a log record per iteration, a pseudo-container record, as a parent of that iteration's child records. Pro: the tree mirrors the structure. Con: it counts toward the cap, adds a new record kind, and changes how `executionsByParent` is walked.
-- C: The view derives iteration boundaries by detecting when the first child's `entryId` repeats. Pro: no service change. Con: fragile (empty iterations, evicted records).
-
-Recommendation: **A**.
-
-### [Open] Eviction granularity for the log cap (FR-9)
+### [Open] Eviction granularity for the log cap (FR-8)
 - A: Evict the oldest completed records one level at a time. Completed top-level runs go first. If the only remaining top-level run is the running one, evict its oldest completed descendant records, along with their subtrees, in batches of `_cleanupBatchSize`. The ancestors of the currently executing entry are never evicted.
 - B: Same as A, but in the view, replace evicted records with a single "N older records omitted" marker per container.
 
