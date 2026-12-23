@@ -13,11 +13,15 @@ concurrency:
 jobs:
   hearing:
     # Only the repository owner drives the hearing; this also ignores Claude's own comments (posted as a bot)
+    # A comment triggers a run only when it mentions @claude
     if: |
       contains(github.event.issue.labels.*.name, 'requirements') &&
       !github.event.issue.pull_request &&
       github.actor == github.repository_owner &&
-      (github.event_name == 'issue_comment' || github.event.label.name == 'requirements')
+      (
+        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+        github.event.label.name == 'requirements'
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -70,7 +74,7 @@ jobs:
                The history is the hearing so far: your earlier questions and the user's answers.
             2. Investigate the code related to the request. Anything the code can answer must not be asked.
             3. Decide the next action:
-               - If the user's latest comment is "/finalize", or the requirements are settled enough
+               - If the user's latest comment is "@claude /finalize", or the requirements are settled enough
                  (purpose, scope, impact on UI/data/existing flows, constraints and acceptance criteria are
                  clear), write the draft (step 4).
                - Otherwise post one comment with `gh issue comment ${{ env.ISSUE }}` containing 3-5 questions.
@@ -79,7 +83,8 @@ jobs:
                  Prefer yes/no or multiple-choice questions, give your recommended answer for each, and
                  number them so the user can answer briefly (e.g. "1: A, 2: yes").
                  Do not repeat questions that are already answered. End the comment by noting that
-                 commenting "/finalize" writes the draft with the remaining points left open.
+                 answers must mention "@claude" to be picked up, and that commenting "@claude /finalize"
+                 writes the draft with the remaining points left open.
                  Then stop; do not write any file.
             4. Write the draft at doc/design/draft/<feature-name-in-kebab-case>.md, in the same language as the issue:
                - Background and purpose
