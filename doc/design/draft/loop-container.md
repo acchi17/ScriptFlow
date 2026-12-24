@@ -16,7 +16,7 @@ The feature follows the existing container pattern:
 ## Functional Requirements
 
 - **FR-1 New container kind.** A built-in container kind `loop-container` is added to `CONTAINER_DEFINITIONS` in `EntryDefinitionService`. The user can drag it from `MenuArea.vue` into a recipe, the same way as `Container` and `if-container`. The icon is visually distinct from the existing containers. It can be nested in other containers, and other containers (including another `loop-container`) can be nested in it.
-- **FR-2 `Count` input param.** `loop-container` has an integer input param `Count` (`dataType: 'integer'`, `ctrlType: 'spinner'`). It can be edited in `EntryView.vue` like any other container input param. It can also be fed through a connection from an upstream entry's output param. `EntryExecutionService._resolveInputParams()` resolves it once, when the loop container starts.
+- **FR-2 `Count` input param.** `loop-container` has an integer input param `Count` (`dataType: 'integer'`, `ctrlType: 'spinner'`). Its spinner `max` is 2147483647, the same value as the integer spinners in `appdata/settings/BlockDefinitions.json`. It can be edited in `EntryView.vue` like any other container input param. It can also be fed through a connection from an upstream entry's output param. `EntryExecutionService._resolveInputParams()` resolves it once, when the loop container starts.
 - **FR-3 Repeat execution.** When executed, `loop-container` runs all its children sequentially, in order, `Count` times. This is done by a new strategy, for example `LoopContainerExecutionStrategy`, which `ContainerExecutionFactory.createStrategy()` returns for `'loop-container'`. Child input params are resolved again for each child run, so children see the latest upstream output values in each iteration.
 - **FR-4 Zero or negative count.** If the resolved `Count` is 0 or less, no child runs and the loop container reports success.
 - **FR-5 `Index` output param.** `loop-container` has an integer output param `Index`. It is set through `setOutputParam()` before each iteration starts, so it holds the current iteration number during that iteration. Children (and later entries) can connect to it like any other output param. This works because the container comes before its children in `EntryHierarchyHandler.rebuildSequenceNumbers()` order. The numbering base is decided under Design Considerations.
@@ -36,7 +36,7 @@ The feature follows the existing container pattern:
 | FR | Acceptance criteria |
 |----|---------------------|
 | FR-1 | AC-1a: A `loop-container` icon appears in `MenuArea.vue`. Dragging it into a recipe creates a `loop-container` entry. AC-1b: A recipe that contains a `loop-container` (including nested loops) survives save, reload and restore with its `Count` value and connections intact. |
-| FR-2 | AC-2a: Selecting a loop container shows a `Count` spinner in `EntryView.vue`, and edits are kept. AC-2b: When `Count` is connected to an upstream integer output, the loop runs the number of times given by that upstream value at the moment the loop starts. |
+| FR-2 | AC-2a: Selecting a loop container shows a `Count` spinner in `EntryView.vue` whose maximum is 2147483647, and edits are kept. AC-2b: When `Count` is connected to an upstream integer output, the loop runs the number of times given by that upstream value at the moment the loop starts. |
 | FR-3 | AC-3a: With `Count` = 3 and children A, B, the execution order is A, B, A, B, A, B. AC-3b: A child whose input is connected to the output of an earlier sibling receives the value produced in the same iteration. |
 | FR-4 | AC-4: With `Count` = 0 or `Count` = -1, no child runs, the loop container's log record shows success, and the following entries keep running. |
 | FR-5 | AC-5: A child connected to `Index` receives 0, 1, … Count-1 in successive iterations if the base is 0, or 1 … Count if the base is 1 (see the open point below). After the loop finishes, `Index` keeps the value from the last iteration. |
@@ -76,13 +76,10 @@ Reason: loops make long runs common, and raising the cap only pushes the problem
 ### [Resolved] Showing `Index` in the property panel
 Decision: yes. `EntryView.vue` shows the output params of a selected loop container (hearing round 2 Q4 = yes).
 
-### [Open] Upper limit for `Count`
-The hearing did not answer this sub-question. The answer "1: yes" covered only the zero/negative case.
-- A: Max 10000, enforced by the spinner `max` in the definition and clamped at execution time for connected values. Pro: it guards against runaway loops while there is no cancel button. Con: an arbitrary limit.
-- B: No limit. Pro: no artificial restriction. Con: a mistyped or connected huge value can lock the recipe with no way to stop it, because cancellation is out of scope.
-- C: A different value, for example 1000 or 100000.
-
-Recommendation: **A (10000)**. Without a cancel button, a limit is the only safety net. Also to decide: when a connected value is above the limit, clamp it silently, or fail the loop container with an error message? Recommended: fail with an `errorMessage`, so that the problem is visible.
+### [Resolved] Upper limit for `Count`
+Decision: the `Count` spinner `max` is 2147483647, the same value used by the integer spinners in `appdata/settings/BlockDefinitions.json` (decided by the issue author on 2026-12-23).
+Reason: it matches the existing integer-spinner convention, so there is no loop-specific artificial limit.
+Note: because a stop/cancel button is out of scope, this limit does not guard against a long-running loop in practice. A mistyped large `Count` runs until it finishes.
 
 ### [Open] `Index` numbering base
 The hearing did not answer this sub-question either.
@@ -103,6 +100,8 @@ An upstream output connected to `Count` may be a real or a string value. `_resol
 - B: A non-integer value makes the loop container fail with an `errorMessage`.
 
 Recommendation: **B**. A silent zero-iteration loop would hide wiring mistakes. Truncate a real value (for example 3.7 → 3) or reject it? Recommended: truncate with `parseInt` semantics, the same as `convertValue`.
+
+Also to decide: a connected value above the spinner `max` (2147483647), which the spinner cannot prevent. Clamp it to 2147483647, or fail the loop container with an `errorMessage`? Recommended: fail with an `errorMessage`, the same policy as option B, so wiring mistakes stay visible.
 
 ### [Open] Menu icon appearance
 The `if-container` style is defined by `.rect-icon.if-container` in `MenuArea.vue`. The loop container needs its own colour or label. Recommendation: a new `.rect-icon.loop-container` style with a distinct colour, decided during implementation.
