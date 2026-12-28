@@ -101,16 +101,13 @@ Reason: the user answered "yes" (out of scope) and "no" (no UI marking) in the h
 Decision: a small standalone pure-function module, `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, whose main export is the function `isDataTypeConnectable(outputType, inputType)` (file name matches the function, per the naming convention). It implements FR-1 and is the only definition of the rule. `EntryConnectionHandler`, `useSystemState`, `EntryParamBadge`, `RecipeDeserializer` and `EntryExecutionService` import it. The `real`→`integer` "needs truncation" check (FR-6) is **not** a separate helper: it is written inline in `EntryExecutionService._resolveInputParams()`.
 Reason: the user chose B and asked for the truncation rule to live in `_resolveInputParams()`. A pure module gives one shared definition with no layering inversion (the ECS layer does not import a service-layer class) and directly covers the FR-1 16-pair unit test. Keeping truncation inline keeps the conversion concern next to the only place that converts values.
 
-### [Open] How `isConnectingTarget()` determines compatible parameters
-Today it uses `entryManager.hasInputParam()` / `hasOutputParam()`, which only answer whether any parameter exists.
-Options:
-- A: Inside `isConnectingTarget()`, iterate `entryManager.getInputParamTypes(entryId)` / `getOutputParamTypes(entryId)` and test each against `connectingSource.paramType`.
-  - Pro: no new facade API.
-- B: Add a facade query such as `EntryHandlerFacade.hasCompatibleParam(entryId, category, dataType)`.
-  - Pro: reusable and testable without Vue.
-  - Con: a wider API.
+### [Resolved] How `isConnectingTarget()` determines compatible parameters
+Decision: A. The check stays inside `useSystemState.isConnectingTarget()`; no new `EntryHandlerFacade` API is added. The existing `hasInputParam()` / `hasOutputParam()` guards are replaced by a loop over the values of `entryManager.getOutputParamTypes(entryId)` (when the source is an input) or `entryManager.getInputParamTypes(entryId)` (when the source is an output). Each type is tested with `isDataTypeConnectable()`, with the arguments in output→input order:
+- source is `input`: `isDataTypeConnectable(candidateType, connectingSource.paramType)`
+- source is `output`: `isDataTypeConnectable(connectingSource.paramType, candidateType)`
 
-Recommendation: **A** for now. It is a local change that uses existing APIs.
+The entry is a target only if at least one parameter passes and the existing execution-order condition (`dstSeq < srcSeq` / `dstSeq > srcSeq`) holds. An entry with no parameters in the opposite category yields an empty map, so it is still not a target. FR-3 acceptance tests exercise this through the `useSystemState` composable.
+Reason: the user chose A for the reason given in the recommendation: it is a small, local change that reuses the getters `EntryParamsRow` already uses. If another caller later needs the same query, it can be moved into the facade (option B) then.
 
 ### [Open] How a badge decides it is incompatible, and how clicks are blocked
 Options:
