@@ -23,7 +23,7 @@ An output parameter of type `O` may be connected to an input parameter of type `
 - `O === 'integer'` and `I === 'real'`
 - `O === 'real'` and `I === 'integer'`
 
-So `boolean` and `string` connect only to the same type. The rule is defined in exactly one place, so it can be extended later.
+So `boolean` and `string` connect only to the same type. The rule is defined in exactly one place, `isDataTypeConnectable()` in `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, so it can be extended later.
 
 **FR-2 Model-level enforcement.**
 `EntryConnectionHandler.addConnection()` (and so `EntryHandlerFacade.addConnection()`) rejects an incompatible output/input pair. It returns `null` and creates no connection, the same way it handles other validation failures. This applies to every caller: the UI, recipe loading, and tests.
@@ -47,7 +47,7 @@ Compatible badges behave as they do today.
 `RecipeDeserializer._restoreConnections()` checks the **current** definitions' types of both endpoints against FR-1. It drops an incompatible connection and adds a warning, in the same way as the existing "Dropped connection: …" cases. A connection whose current types are compatible (including `integer`↔`real`) is restored.
 
 **FR-6 `real`→`integer` truncation at execution time.**
-In `EntryExecutionService._resolveInputParams()`, when a connection's output is `real`, its input is `integer`, and the upstream value is a finite number, the value passed to the input is truncated toward zero (`Math.trunc`): `2.7`→`2`, `-2.7`→`-2`.
+In `EntryExecutionService._resolveInputParams()` (where this check is written inline), when a connection's output is `real`, its input is `integer`, and the upstream value is a finite number, the value passed to the input is truncated toward zero (`Math.trunc`): `2.7`→`2`, `-2.7`→`-2`.
 - `integer`→`real` and same-type connections pass the value through unchanged.
 - If the upstream value is not a finite number (empty, `null`/`undefined`, `NaN`, a non-numeric value returned by a script), it is passed through unchanged with no conversion.
 - Because the execution log records the resolved input params (`executionLogService.addLog(entryId, inputParams, …)`), the log shows the truncated value as the entry's input.
@@ -97,19 +97,9 @@ Reason: `real`→`integer` connections need it. Toward-zero is the usual meaning
 Decision: both out of scope.
 Reason: the user answered "yes" (out of scope) and "no" (no UI marking) in the hearing.
 
-### [Open] Where the compatibility function lives
-Options:
-- A: A static method on `BlockDefinitionManager` next to `DATA_TYPE_OPTIONS` (e.g. `BlockDefinitionManager.isConnectable(outputType, inputType)`).
-  - Pro: the type list and the rule sit together.
-  - Con: the ECS layer (`EntryConnectionHandler`) would import a service-layer class.
-- B: A small standalone module (e.g. `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, a function export named after the file per the naming convention), imported by `EntryConnectionHandler`, `useSystemState`, `EntryParamBadge`, `RecipeDeserializer` and `EntryExecutionService`.
-  - Pro: no layering concerns, and it is trivially unit-testable.
-  - Con: one more file.
-- C: A method on `EntryConnectionHandler`, exposed through `EntryHandlerFacade`.
-  - Pro: callers already hold `entryManager`.
-  - Con: `EntryExecutionService` would also need the "needs truncation" rule, which is a different concern.
-
-Recommendation: **B**. A single pure function, plus a sibling helper for "requires truncation" or inline logic in `_resolveInputParams()`. All layers share one definition with no layering inversion.
+### [Resolved] Where the compatibility function lives
+Decision: a small standalone pure-function module, `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, whose main export is the function `isDataTypeConnectable(outputType, inputType)` (file name matches the function, per the naming convention). It implements FR-1 and is the only definition of the rule. `EntryConnectionHandler`, `useSystemState`, `EntryParamBadge`, `RecipeDeserializer` and `EntryExecutionService` import it. The `real`→`integer` "needs truncation" check (FR-6) is **not** a separate helper: it is written inline in `EntryExecutionService._resolveInputParams()`.
+Reason: the user chose B and asked for the truncation rule to live in `_resolveInputParams()`. A pure module gives one shared definition with no layering inversion (the ECS layer does not import a service-layer class) and directly covers the FR-1 16-pair unit test. Keeping truncation inline keeps the conversion concern next to the only place that converts values.
 
 ### [Open] How `isConnectingTarget()` determines compatible parameters
 Today it uses `entryManager.hasInputParam()` / `hasOutputParam()`, which only answer whether any parameter exists.
