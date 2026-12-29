@@ -41,7 +41,7 @@ On a highlighted target entry, `EntryParamsRow` still lists all parameters of th
 - is shown greyed out (visually distinct from compatible badges)
 - does not react to clicks: no `endConnection()` and no `startConnection()`
 
-Compatible badges behave as they do today.
+Compatible badges behave as they do today. The incompatible state is exposed by `useSystemState.isIncompatibleTarget()` and its value is decided by `isDataTypeConnectable()` (see Design Considerations).
 
 **FR-5 Recipe loading drops incompatible connections.**
 `RecipeDeserializer._restoreConnections()` checks the **current** definitions' types of both endpoints against FR-1. It drops an incompatible connection and adds a warning, in the same way as the existing "Dropped connection: …" cases. A connection whose current types are compatible (including `integer`↔`real`) is restored.
@@ -98,7 +98,7 @@ Decision: both out of scope.
 Reason: the user answered "yes" (out of scope) and "no" (no UI marking) in the hearing.
 
 ### [Resolved] Where the compatibility function lives
-Decision: a small standalone pure-function module, `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, whose main export is the function `isDataTypeConnectable(outputType, inputType)` (file name matches the function, per the naming convention). It implements FR-1 and is the only definition of the rule. `EntryConnectionHandler`, `useSystemState`, `EntryParamBadge`, `RecipeDeserializer` and `EntryExecutionService` import it. The `real`→`integer` "needs truncation" check (FR-6) is **not** a separate helper: it is written inline in `EntryExecutionService._resolveInputParams()`.
+Decision: a small standalone pure-function module, `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, whose main export is the function `isDataTypeConnectable(outputType, inputType)` (file name matches the function, per the naming convention). It implements FR-1 and is the only definition of the rule. `EntryConnectionHandler`, `useSystemState`, `RecipeDeserializer` and `EntryExecutionService` import it. (`EntryParamBadge` does not import it: it reads the result through `useSystemState.isIncompatibleTarget()`, see "How a badge decides it is incompatible".) The `real`→`integer` "needs truncation" check (FR-6) is **not** a separate helper: it is written inline in `EntryExecutionService._resolveInputParams()`.
 Reason: the user chose B and asked for the truncation rule to live in `_resolveInputParams()`. A pure module gives one shared definition with no layering inversion (the ECS layer does not import a service-layer class) and directly covers the FR-1 16-pair unit test. Keeping truncation inline keeps the conversion concern next to the only place that converts values.
 
 ### [Resolved] How `isConnectingTarget()` determines compatible parameters
@@ -109,15 +109,19 @@ Decision: A. The check stays inside `useSystemState.isConnectingTarget()`; no ne
 The entry is a target only if at least one parameter passes and the existing execution-order condition (`dstSeq < srcSeq` / `dstSeq > srcSeq`) holds. An entry with no parameters in the opposite category yields an empty map, so it is still not a target. FR-3 acceptance tests exercise this through the `useSystemState` composable.
 Reason: the user chose A for the reason given in the recommendation: it is a small, local change that reuses the getters `EntryParamsRow` already uses. If another caller later needs the same query, it can be moved into the facade (option B) then.
 
-### [Open] How a badge decides it is incompatible, and how clicks are blocked
-Options:
-- A: `EntryParamBadge` computes `isIncompatibleTgt` itself: the connection is in progress, the badge is on a target entry, its category is opposite to the source, and its `paramType` is not compatible with `getConnectingSource.paramType`. It adds a CSS class (e.g. `incompatible`) and guards `onConnect()`.
-  - Pro: self-contained.
-- B: `EntryParamsRow` computes compatibility per item and passes a `disabled` prop to `EntryParamBadge`.
-  - Pro: the badge stays dumb.
-  - Con: the badge is also used elsewhere (display mode 1), where the prop would always be `false`.
+### [Resolved] How a badge decides it is incompatible, and how clicks are blocked
+Decision: A, with the incompatible state held in `useSystemState` as View Model state and its value decided on the Model side.
+- `useSystemState` exposes a new query `isIncompatibleTarget(entryId, paramCategory, paramType)` that returns a `computed`, following the pattern of `isConnectingSource()` / `isConnectingTarget()`. It is `true` only if all of these hold:
+  - a connection is in progress (`connectingSource` is not `null`)
+  - `isConnectingTarget(entryId)` is `true`
+  - `paramCategory` is opposite to `connectingSource.paramCategory`
+  - `isDataTypeConnectable()` returns `false` for the pair, with the arguments in output→input order (source `output`: `isDataTypeConnectable(connectingSource.paramType, paramType)`; source `input`: `isDataTypeConnectable(paramType, connectingSource.paramType)`)
+- The compatibility value comes only from the Model-side rule `isDataTypeConnectable()` (`client/ecs/component-handlers/internal/isDataTypeConnectable.js`). `useSystemState` only puts the connecting source and the candidate parameter into output→input order and passes them on. It does not compare types itself.
+- `EntryParamBadge` makes no type decision and does not import `isDataTypeConnectable()`. It reads `isIncompatibleTarget(props.entryId, props.paramCategory, props.paramType)` into a local `isIncompatibleTgt`, adds a CSS class (e.g. `incompatible`) to show the badge greyed out, and returns early from `onConnect()` when it is `true`. The guard blocks both `endConnection()` and the fallback `startConnection()` branch, so clicking a greyed-out badge does not silently start a new connection. The `cancelConnection()` branch is unaffected, because the connecting source itself is never incompatible.
+- No prop is added to `EntryParamBadge`, and `EntryParamsRow` is unchanged for FR-4. The query depends only on the connecting state and the badge's own props, so it gives the same result in every display mode. When no connection is in progress it is `false`, and the badge behaves as today.
+- FR-4 tests: unit tests of `isIncompatibleTarget()` through the `useSystemState` composable, and component tests of `EntryParamBadge` for the greyed-out class and the blocked clicks.
 
-Recommendation: **A**. `EntryParamBadge` already derives connecting state from `useSystemState`. The click guard must stop both `endConnection()` and the fallback `startConnection()` branch in `onConnect()`, so that clicking a greyed-out badge does not silently start a new connection.
+Reason: the user chose A and asked that the incompatible state live in `useSystemState` as a View Model, while its value is decided on the Model side. Keeping the query in `useSystemState` matches how the badge already reads connecting state, and leaving the rule in `isDataTypeConnectable()` keeps one definition of FR-1 that the UI and `addConnection()` (FR-2) share.
 
 ### [Open] Feedback when the model rejects a mismatched connection
 `useSystemState.endConnection()` ignores the return value of `addConnection()` and always calls `cancelConnection()`. With the UI guard in place, a rejection should only happen for non-UI callers.
