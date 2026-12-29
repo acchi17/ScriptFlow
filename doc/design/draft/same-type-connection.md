@@ -26,7 +26,7 @@ An output parameter of type `O` may be connected to an input parameter of type `
 So `boolean` and `string` connect only to the same type. The rule is defined in exactly one place, `isDataTypeConnectable()` in `client/ecs/component-handlers/internal/isDataTypeConnectable.js`, so it can be extended later.
 
 **FR-2 Model-level enforcement.**
-`EntryConnectionHandler.addConnection()` (and so `EntryHandlerFacade.addConnection()`) rejects an incompatible output/input pair. It returns `null` and creates no connection, the same way it handles other validation failures. This applies to every caller: the UI, recipe loading, and tests.
+`EntryConnectionHandler.addConnection()` (and so `EntryHandlerFacade.addConnection()`) rejects an incompatible output/input pair. It returns `null` and creates no connection, the same way it handles other validation failures, but without a `console.warn` and with no UI notice (see Design Considerations). This applies to every caller: the UI, recipe loading, and tests.
 
 **FR-3 Connection-target highlighting.**
 While a connection is in progress, `useSystemState.isConnectingTarget(entryId)` returns `true` only if the entry has at least one parameter that meets all of these conditions:
@@ -123,13 +123,14 @@ Decision: A, with the incompatible state held in `useSystemState` as View Model 
 
 Reason: the user chose A and asked that the incompatible state live in `useSystemState` as a View Model, while its value is decided on the Model side. Keeping the query in `useSystemState` matches how the badge already reads connecting state, and leaving the rule in `isDataTypeConnectable()` keeps one definition of FR-1 that the UI and `addConnection()` (FR-2) share.
 
-### [Open] Feedback when the model rejects a mismatched connection
-`useSystemState.endConnection()` ignores the return value of `addConnection()` and always calls `cancelConnection()`. With the UI guard in place, a rejection should only happen for non-UI callers.
-Options:
-- A: `addConnection()` logs `console.warn` (as for duplicates) and returns `null`. There is no UI notice.
-- B: Additionally surface a notice to the user.
+### [Resolved] Feedback when the model rejects a mismatched connection
+Decision: `EntryConnectionHandler.addConnection()` returns `null` for a type mismatch (FR-2). It does **not** call `console.warn`, and there is no notice in the UI. `useSystemState.endConnection()` stays as it is (it ignores the return value and calls `cancelConnection()`).
+Reason: the `null` return is the contract that matters. No caller needs more:
+- UI: FR-3/FR-4 stop the user from clicking an incompatible badge, so `endConnection()` never sends a mismatched pair.
+- Recipe loading: `RecipeDeserializer._restoreConnections()` checks compatibility (FR-5) *before* calling `addConnection()` and adds its own "Dropped connection: …" warning, so the user is already told.
+- Tests: they assert the `null` return directly.
 
-Recommendation: **A**. The UI already prevents the case, so a notice would only show up for programming errors.
+A mismatch can therefore reach `addConnection()` only through a bug, and the user confirmed that a console warning is not needed for that case.
 
 ### [Open] Recipe-load warning for compatible connections whose saved type differs
 Today, `_restoreConnections()` adds "Connection dataType differs from the current definition … — kept" when a saved type differs from the current one. After this change, connections that are still compatible (e.g. saved `integer`→`integer`, now `real`→`integer`) are kept.
