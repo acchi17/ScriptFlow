@@ -49,7 +49,7 @@ Compatible badges behave as they do today. The incompatible state is exposed by 
 **FR-6 `real`→`integer` truncation at execution time.**
 In `EntryExecutionService._resolveInputParams()` (where this check is written inline), when a connection's output is `real`, its input is `integer`, and the upstream value is a finite number, the value passed to the input is truncated toward zero (`Math.trunc`): `2.7`→`2`, `-2.7`→`-2`.
 - `integer`→`real` and same-type connections pass the value through unchanged.
-- If the upstream value is not a finite number (empty, `null`/`undefined`, `NaN`, a non-numeric value returned by a script), it is passed through unchanged with no conversion.
+- If the upstream value is not a finite number (empty, `null`/`undefined`, `NaN`, any string returned by a script, including numeric strings such as `'2.7'`), it is passed through unchanged with no conversion. "Finite number" means `typeof value === 'number' && Number.isFinite(value)`.
 - Because the execution log records the resolved input params (`executionLogService.addLog(entryId, inputParams, …)`), the log shows the truncated value as the entry's input.
 
 ## Out of Scope
@@ -68,7 +68,7 @@ In `EntryExecutionService._resolveInputParams()` (where this check is written in
 | FR-3 | When connecting from a `string` output, an entry later in execution order that has only `integer`/`real`/`boolean` inputs is not highlighted (`isConnectingTarget` is `false`), and its parameter row is not shown as a target. An entry that has at least one `string` input is highlighted. When connecting from an `integer`/`real` source, entries with `integer` or `real` params in the opposite category are highlighted. |
 | FR-4 | On a highlighted target entry, incompatible badges are rendered greyed out. Clicking one creates no connection and leaves the connection in progress unchanged. Clicking a compatible badge creates the connection as today. |
 | FR-5 | Loading a recipe that contains a `string`→`boolean` connection (according to current definitions) restores the recipe without that connection and returns a "Dropped connection: …" warning naming it. A recipe with `integer`→`real` and `real`→`integer` connections restores both. |
-| FR-6 | With a `real` output whose value is `2.7` connected to an `integer` input, the script receives `2`. A value of `-2.7` gives `-2`. The execution log shows the truncated value. An `integer`→`real` connection passes `3` as `3`. A `real` output with value `null`, `''`, `NaN` or `'abc'` is passed through unchanged. |
+| FR-6 | With a `real` output whose value is `2.7` connected to an `integer` input, the script receives `2`. A value of `-2.7` gives `-2`. The execution log shows the truncated value. An `integer`→`real` connection passes `3` as `3`. A `real` output with value `null`, `''`, `NaN`, `'abc'` or the numeric string `'2.7'` is passed through unchanged. |
 | All | `npm test` and `npm run lint` pass. Existing connection, recipe and execution tests are updated where they relied on mismatched-type connections. |
 
 ## Design Considerations
@@ -132,6 +132,10 @@ Reason: the `null` return is the contract that matters. No caller needs more:
 
 A mismatch can therefore reach `addConnection()` only through a bug, and the user confirmed that a console warning is not needed for that case.
 
+### [Resolved] What counts as a "finite number" for truncation
+Decision: A. In `EntryExecutionService._resolveInputParams()`, a `real`→`integer` value is truncated only when `typeof value === 'number' && Number.isFinite(value)`. Every other value passes through unchanged, including numeric strings such as `'2.7'` (FR-6).
+Reason: the user chose A. It is strict and predictable, matches the Out of Scope rule that there is no conversion other than `real`→`integer` truncation (no string→number coercion), and avoids `Number('')` / `Number(' ')` turning into `0`.
+
 ### [Open] Recipe-load warning for compatible connections whose saved type differs
 Today, `_restoreConnections()` adds "Connection dataType differs from the current definition … — kept" when a saved type differs from the current one. After this change, connections that are still compatible (e.g. saved `integer`→`integer`, now `real`→`integer`) are kept.
 Options:
@@ -140,14 +144,3 @@ Options:
 - B: Drop the warning, since the connection is valid.
 
 Recommendation: **A**. It is informative and unchanged behaviour.
-
-### [Open] What counts as a "finite number" for truncation
-The hearing decided that non-finite values pass through unchanged. It did not decide about numeric strings such as `'2.7'` returned by a script.
-Options:
-- A: Truncate only when `typeof value === 'number' && Number.isFinite(value)`. Strings pass through unchanged.
-  - Pro: strict and predictable.
-- B: Also coerce numeric strings (`Number(value)`) and truncate them.
-  - Pro: more forgiving toward scripts that output strings.
-  - Con: string coercion edge cases (`''` → `0`, `' '` → `0`).
-
-Recommendation: **A**. It matches the "no other conversion" scope and avoids `Number('')` pitfalls.
