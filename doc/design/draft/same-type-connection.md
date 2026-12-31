@@ -44,7 +44,7 @@ On a highlighted target entry, `EntryParamsRow` still lists all parameters of th
 Compatible badges behave as they do today. The incompatible state is exposed by `useSystemState.isIncompatibleTarget()` and its value is decided by `isDataTypeConnectable()` (see Design Considerations).
 
 **FR-5 Recipe loading drops incompatible connections.**
-`RecipeDeserializer._restoreConnections()` checks the **current** definitions' types of both endpoints against FR-1. It drops an incompatible connection and adds a warning, in the same way as the existing "Dropped connection: …" cases. A connection whose current types are compatible (including `integer`↔`real`) is restored.
+`RecipeDeserializer._restoreConnections()` checks the **current** definitions' types of both endpoints against FR-1. It drops an incompatible connection and adds a warning, in the same way as the existing "Dropped connection: …" cases. A connection whose current types are compatible (including `integer`↔`real`) is restored with no warning, even if its saved types differ from the current definitions. The existing "Connection dataType differs from the current definition … — kept" warning is removed (see Design Considerations).
 
 **FR-6 `real`→`integer` truncation at execution time.**
 In `EntryExecutionService._resolveInputParams()` (where this check is written inline), when a connection's output is `real`, its input is `integer`, and the upstream value is a finite number, the value passed to the input is truncated toward zero (`Math.trunc`): `2.7`→`2`, `-2.7`→`-2`.
@@ -67,7 +67,7 @@ In `EntryExecutionService._resolveInputParams()` (where this check is written in
 | FR-2 | `addConnection()` with e.g. `string` output → `boolean` input returns `null`, and `getConnections()` is unchanged (no `connectionsTick` increment). With `integer`→`real`, `real`→`integer` or a same-type pair it returns an id. |
 | FR-3 | When connecting from a `string` output, an entry later in execution order that has only `integer`/`real`/`boolean` inputs is not highlighted (`isConnectingTarget` is `false`), and its parameter row is not shown as a target. An entry that has at least one `string` input is highlighted. When connecting from an `integer`/`real` source, entries with `integer` or `real` params in the opposite category are highlighted. |
 | FR-4 | On a highlighted target entry, incompatible badges are rendered greyed out. Clicking one creates no connection and leaves the connection in progress unchanged. Clicking a compatible badge creates the connection as today. |
-| FR-5 | Loading a recipe that contains a `string`→`boolean` connection (according to current definitions) restores the recipe without that connection and returns a "Dropped connection: …" warning naming it. A recipe with `integer`→`real` and `real`→`integer` connections restores both. |
+| FR-5 | Loading a recipe that contains a `string`→`boolean` connection (according to current definitions) restores the recipe without that connection and returns a "Dropped connection: …" warning naming it. A recipe with `integer`→`real` and `real`→`integer` connections restores both. A compatible connection whose saved types differ from the current definitions (e.g. saved `integer`→`integer`, now `real`→`integer`) is restored with no warning. |
 | FR-6 | With a `real` output whose value is `2.7` connected to an `integer` input, the script receives `2`. A value of `-2.7` gives `-2`. The execution log shows the truncated value. An `integer`→`real` connection passes `3` as `3`. A `real` output with value `null`, `''`, `NaN`, `'abc'` or the numeric string `'2.7'` is passed through unchanged. |
 | All | `npm test` and `npm run lint` pass. Existing connection, recipe and execution tests are updated where they relied on mismatched-type connections. |
 
@@ -136,11 +136,6 @@ A mismatch can therefore reach `addConnection()` only through a bug, and the use
 Decision: A. In `EntryExecutionService._resolveInputParams()`, a `real`→`integer` value is truncated only when `typeof value === 'number' && Number.isFinite(value)`. Every other value passes through unchanged, including numeric strings such as `'2.7'` (FR-6).
 Reason: the user chose A. It is strict and predictable, matches the Out of Scope rule that there is no conversion other than `real`→`integer` truncation (no string→number coercion), and avoids `Number('')` / `Number(' ')` turning into `0`.
 
-### [Open] Recipe-load warning for compatible connections whose saved type differs
-Today, `_restoreConnections()` adds "Connection dataType differs from the current definition … — kept" when a saved type differs from the current one. After this change, connections that are still compatible (e.g. saved `integer`→`integer`, now `real`→`integer`) are kept.
-Options:
-- A: Keep the existing "differs — kept" warning for these.
-  - Pro: tells the user that truncation may now apply.
-- B: Drop the warning, since the connection is valid.
-
-Recommendation: **A**. It is informative and unchanged behaviour.
+### [Resolved] Recipe-load warning for compatible connections whose saved type differs
+Decision: B. `RecipeDeserializer._restoreConnections()` no longer adds the "Connection dataType differs from the current definition … — kept" warning. A connection whose current types are compatible (FR-1) is restored silently, even if its saved `dataType`s differ from the current definitions (e.g. saved `integer`→`integer`, now `real`→`integer`). As today, the restored endpoints take the **current** `dataType`s. Only incompatible connections produce a warning ("Dropped connection: …", FR-5).
+Reason: the user chose B: fewer warnings, and only real problems are reported. A compatible connection is valid, so the warning is removed.
